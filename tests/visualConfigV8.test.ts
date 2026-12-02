@@ -42,8 +42,13 @@ describe('v8 visual config contract', () => {
 
   test('client key writes and deletion never replace upstream provider groups', () => {
     for (const apiKeys of [
-      [{ key: 'new-fixture-client', name: 'self', quota: 20 }],
-      [] as Array<{ key: string; name?: string; quota?: number }>,
+      [{ key: 'new-fixture-client', name: 'self', 'billing-mode': 'postpaid', 'monthly-credit-limit': 20 }],
+      [] as Array<{
+        key: string;
+        name?: string;
+        'billing-mode'?: 'postpaid' | 'prepaid' | 'unlimited';
+        'monthly-credit-limit'?: number;
+      }>,
     ]) {
       const config = runVisualConfig(fixture, [{ apiKeys }]);
       const output = parseYaml(config.applyVisualChangesToYaml(fixture));
@@ -58,7 +63,8 @@ describe('v8 visual config contract', () => {
   api-keys:
     - key: fixture-a
       name: self
-      quota: 20
+      billing-mode: postpaid
+      monthly-credit-limit: 20
       used: 1.2345
       current-month: '2026-10'
       key-hash: fixture-hash-a
@@ -70,7 +76,8 @@ describe('v8 visual config contract', () => {
       {
         key: 'fixture-a',
         name: 'self',
-        quota: 20,
+        'billing-mode': 'postpaid',
+        'monthly-credit-limit': 20,
         used: 1.2345,
         'current-month': '2026-10',
         'key-hash': 'fixture-hash-a',
@@ -86,7 +93,8 @@ describe('v8 visual config contract', () => {
           {
             key: 'fixture-a',
             name: 'self',
-            quota: 20,
+            'billing-mode': 'postpaid',
+            'monthly-credit-limit': 20,
             used: 9.8765,
             'current-month': '2026-10',
             'key-hash': 'fixture-hash-a',
@@ -103,7 +111,8 @@ describe('v8 visual config contract', () => {
           {
             key: 'fixture-a',
             name: 'self',
-            quota: 20,
+            'billing-mode': 'postpaid',
+            'monthly-credit-limit': 20,
             used: 1.2345,
             'current-month': '2026-10',
             'key-hash': 'fixture-hash-a',
@@ -113,7 +122,7 @@ describe('v8 visual config contract', () => {
       },
     ]);
     expect(parseYaml(edited.applyVisualChangesToYaml(before)).access['api-keys']).toEqual([
-      { key: 'fixture-a', name: 'self', quota: 20 },
+      { key: 'fixture-a', name: 'self', 'billing-mode': 'postpaid', 'monthly-credit-limit': 20 },
       { key: 'fixture-b', name: 'friend' },
     ]);
   });
@@ -143,12 +152,23 @@ describe('v8 visual config contract', () => {
   test('adds client policy without rewriting neighboring legacy keys', () => {
     const before = 'access:\n  api-keys:\n    - "keep" # unchanged\n    - update\n';
     const output = runVisualConfig(before, [
-      { apiKeys: [{ key: 'keep' }, { key: 'update', name: 'client', quota: 20, used: 5 }] },
+      {
+        apiKeys: [
+          { key: 'keep' },
+          {
+            key: 'update',
+            name: 'client',
+            'billing-mode': 'postpaid',
+            'monthly-credit-limit': 20,
+            used: 5,
+          },
+        ],
+      },
     ]).applyVisualChangesToYaml(before);
     expect(output).toContain('"keep" # unchanged');
     expect(parseYaml(output).access['api-keys']).toEqual([
       'keep',
-      { key: 'update', name: 'client', quota: 20 },
+      { key: 'update', name: 'client', 'billing-mode': 'postpaid', 'monthly-credit-limit': 20 },
     ]);
   });
 

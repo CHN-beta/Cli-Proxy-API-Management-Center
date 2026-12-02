@@ -174,7 +174,13 @@ function writeClientKeys(doc: YamlDocument, entries: ClientApiKeyWriteEntry[]): 
   // Structured lists retain the local write format and only include writable fields.
   const scalarList = seq.items.every((item) => isScalar(item) || isAlias(item));
   const keys = entries.map((entry) =>
-    scalarList && entry.name === undefined && entry.quota === undefined && entry.models === undefined
+    scalarList &&
+    entry.name === undefined &&
+    entry['billing-mode'] === undefined &&
+    entry['monthly-credit-limit'] === undefined &&
+    entry['overdraft-limit'] === undefined &&
+    entry.models === undefined &&
+    entry['excluded-models'] === undefined
       ? entry.key
       : entry
   );

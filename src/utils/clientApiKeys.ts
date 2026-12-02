@@ -1,21 +1,21 @@
 /**
  * 客户端 API 密钥（access.api-keys）的纯逻辑：
- * 读取归一化、写回裁剪、脏值比较与额度进度计算。
+ * 读取归一化、写回裁剪、脏值比较与计费用量汇总。
  *
- * used / current-month / key-hash 由后端维护，不参与写回与脏值判断。
+ * used / wallet-balance / prepaid-balance / monthly-credit-used / available /
+ * current-month / key-hash 由后端维护，不参与写回与脏值判断。
  */
-import type { ClientApiKeyEntry, ClientApiKeyWriteEntry } from '@/types/config';
+import type {
+  ClientApiKeyBillingMode,
+  ClientApiKeyEntry,
+  ClientApiKeyWriteEntry,
+} from '@/types/config';
 
 const trimmed = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
 
-/** 空 / 非法值返回 undefined；显式 null 表示「不限额度」。 */
-const readQuota = (value: unknown): number | null | undefined => {
-  if (value === null) return null;
-  let numeric: number;
-  if (typeof value === 'number') numeric = value;
-  else if (typeof value === 'string' && value.trim()) numeric = Number(value);
-  else return undefined;
-  return Number.isFinite(numeric) && numeric >= 0 ? numeric : undefined;
+const readBillingMode = (value: unknown): ClientApiKeyBillingMode | undefined => {
+  if (value === 'postpaid' || value === 'prepaid' || value === 'unlimited') return value;
+  return undefined;
 };
 
 const readNonNegative = (value: unknown): number | undefined => {
@@ -23,6 +23,10 @@ const readNonNegative = (value: unknown): number | undefined => {
   return value;
 };
 
+const readFiniteNumber = (value: unknown): number | undefined => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  return value;
+};
 /** 读取模型模式白名单：去空白、去空项、按首次出现去重；无有效项返回 undefined。 */
 const readModelPatterns = (value: unknown): string[] | undefined => {
   if (!Array.isArray(value)) return undefined;
@@ -56,14 +60,39 @@ export function normalizeClientApiKeyEntry(entry: unknown): ClientApiKeyEntry | 
   const name = trimmed(record.name);
   if (name) result.name = name;
 
-  const quota = readQuota(record.quota);
-  if (quota !== undefined) result.quota = quota;
+  const billingMode = readBillingMode(record['billing-mode']);
+  if (billingMode) result['billing-mode'] = billingMode;
+
+  const monthlyCreditLimit = readNonNegative(record['monthly-credit-limit']);
+  if (monthlyCreditLimit !== undefined) result['monthly-credit-limit'] = monthlyCreditLimit;
+
+  const overdraftLimit = readNonNegative(record['overdraft-limit']);
+  if (overdraftLimit !== undefined) result['overdraft-limit'] = overdraftLimit;
 
   const models = readModelPatterns(record.models);
   if (models) result.models = models;
 
+  const excludedModels = readModelPatterns(record['excluded-models']);
+  if (excludedModels) result['excluded-models'] = excludedModels;
+
   const used = readNonNegative(record.used);
   if (used !== undefined) result.used = used;
+
+  const walletBalance = readFiniteNumber(record['wallet-balance']);
+  if (walletBalance !== undefined) result['wallet-balance'] = walletBalance;
+
+  const prepaidBalance = readNonNegative(record['prepaid-balance']);
+  if (prepaidBalance !== undefined) result['prepaid-balance'] = prepaidBalance;
+
+  const monthlyCreditUsed = readNonNegative(record['monthly-credit-used']);
+  if (monthlyCreditUsed !== undefined) result['monthly-credit-used'] = monthlyCreditUsed;
+
+  if (record.available === null) {
+    result.available = null;
+  } else {
+    const available = readFiniteNumber(record.available);
+    if (available !== undefined) result.available = available;
+  }
 
   const month = trimmed(record['current-month']);
   if (month) result['current-month'] = month;
@@ -84,7 +113,7 @@ export function normalizeClientApiKeys(entries: unknown): ClientApiKeyEntry[] {
   return normalized;
 }
 
-/** 仅保留可写字段；空名称与空额度（null/undefined/负数）一律省略。 */
+/** 仅保留可写字段；后端只读计费状态字段一律省略。 */
 export function toClientApiKeyWriteEntry(entry: ClientApiKeyEntry): ClientApiKeyWriteEntry | null {
   const key = trimmed(entry.key);
   if (!key) return null;
@@ -93,11 +122,20 @@ export function toClientApiKeyWriteEntry(entry: ClientApiKeyEntry): ClientApiKey
   const name = trimmed(entry.name);
   if (name) result.name = name;
 
-  const quota = readQuota(entry.quota);
-  if (typeof quota === 'number') result.quota = quota;
+  const billingMode = readBillingMode(entry['billing-mode']);
+  if (billingMode) result['billing-mode'] = billingMode;
+
+  const monthlyCreditLimit = readNonNegative(entry['monthly-credit-limit']);
+  if (monthlyCreditLimit !== undefined) result['monthly-credit-limit'] = monthlyCreditLimit;
+
+  const overdraftLimit = readNonNegative(entry['overdraft-limit']);
+  if (overdraftLimit !== undefined) result['overdraft-limit'] = overdraftLimit;
 
   const models = readModelPatterns(entry.models);
   if (models) result.models = models;
+
+  const excludedModels = readModelPatterns(entry['excluded-models']);
+  if (excludedModels) result['excluded-models'] = excludedModels;
 
   return result;
 }
@@ -131,7 +169,22 @@ export function mergeClientApiKeyUsage(
     const usage = usageByKey.get(entry.key.trim());
     if (!usage) return entry;
     const merged: ClientApiKeyEntry = { ...entry };
+    if (usage['billing-mode']) merged['billing-mode'] = usage['billing-mode'];
+    if (usage['monthly-credit-limit'] !== undefined) {
+      merged['monthly-credit-limit'] = usage['monthly-credit-limit'];
+    }
+    if (usage['overdraft-limit'] !== undefined) {
+      merged['overdraft-limit'] = usage['overdraft-limit'];
+    }
     if (usage.used !== undefined) merged.used = usage.used;
+    if (usage['wallet-balance'] !== undefined) merged['wallet-balance'] = usage['wallet-balance'];
+    if (usage['prepaid-balance'] !== undefined) {
+      merged['prepaid-balance'] = usage['prepaid-balance'];
+    }
+    if (usage['monthly-credit-used'] !== undefined) {
+      merged['monthly-credit-used'] = usage['monthly-credit-used'];
+    }
+    if (usage.available !== undefined) merged.available = usage.available;
     if (usage['current-month']) merged['current-month'] = usage['current-month'];
     if (usage['key-hash']) merged['key-hash'] = usage['key-hash'];
     return merged;
@@ -154,13 +207,27 @@ export function areClientApiKeysEqual(
 export type ClientApiKeyUsageTone = 'normal' | 'warning' | 'danger' | 'unlimited';
 
 export interface ClientApiKeyUsageSummary {
-  used: number;
+  mode: ClientApiKeyBillingMode;
   month?: string;
-  /** 未设置额度时为 undefined（不限额）。 */
-  quota?: number;
-  /** used / quota；不限额时为 null。 */
+  /** 本月总支出（CNY）。 */
+  used: number;
+  /** 月度信用已用（CNY，postpaid）。 */
+  monthlyCreditUsed: number;
+  /** 月度信用上限（CNY，postpaid）。 */
+  monthlyCreditLimit?: number;
+  /** 预存余额（CNY，>= 0）。 */
+  prepaidBalance: number;
+  /** 钱包余额（CNY，负值表示当前透支）。 */
+  walletBalance: number;
+  /** 透支上限（CNY，prepaid）。 */
+  overdraftLimit: number;
+  /** 当前透支金额（CNY，>= 0）。 */
+  overdraftUsed: number;
+  /** 总可用额度（CNY）；unlimited 时为 null。 */
+  available: number | null;
+  /** 信用额度使用比例（postpaid）；其他模式为 null。 */
   ratio: number | null;
-  /** 0–100 的展示百分比；不限额时为 null。 */
+  /** 0–100 的展示百分比（postpaid）；其他模式为 null。 */
   percent: number | null;
   tone: ClientApiKeyUsageTone;
 }
@@ -168,18 +235,86 @@ export interface ClientApiKeyUsageSummary {
 const WARNING_RATIO = 0.8;
 
 export function summarizeClientApiKeyUsage(entry: ClientApiKeyEntry): ClientApiKeyUsageSummary {
-  const used = readNonNegative(entry.used) ?? 0;
+  const mode: ClientApiKeyBillingMode = readBillingMode(entry['billing-mode']) ?? 'unlimited';
   const month = entry['current-month'] || undefined;
-  const quota = readQuota(entry.quota);
+  const used = readNonNegative(entry.used) ?? 0;
+  const monthlyCreditUsed = readNonNegative(entry['monthly-credit-used']) ?? 0;
+  const monthlyCreditLimit = readNonNegative(entry['monthly-credit-limit']);
+  const prepaidBalance = readNonNegative(entry['prepaid-balance']) ?? 0;
+  const walletBalance = readFiniteNumber(entry['wallet-balance']) ?? prepaidBalance;
+  const overdraftLimit = readNonNegative(entry['overdraft-limit']) ?? 0;
+  const overdraftUsed = walletBalance < 0 ? Math.abs(walletBalance) : 0;
+  const available =
+    mode === 'unlimited'
+      ? null
+      : typeof entry.available === 'number' && Number.isFinite(entry.available)
+        ? entry.available
+        : null;
 
-  if (typeof quota !== 'number') {
-    return { used, month, ratio: null, percent: null, tone: 'unlimited' };
+  if (mode === 'unlimited') {
+    return {
+      mode,
+      month,
+      used,
+      monthlyCreditUsed,
+      monthlyCreditLimit,
+      prepaidBalance,
+      walletBalance,
+      overdraftLimit,
+      overdraftUsed,
+      available: null,
+      ratio: null,
+      percent: null,
+      tone: 'unlimited',
+    };
   }
 
-  const ratio = quota === 0 ? (used > 0 ? Number.POSITIVE_INFINITY : 0) : used / quota;
-  const percent = Math.min(100, Math.max(0, ratio * 100));
-  const tone: ClientApiKeyUsageTone =
-    ratio >= 1 ? 'danger' : ratio >= WARNING_RATIO ? 'warning' : 'normal';
+  if (mode === 'postpaid') {
+    const limit = monthlyCreditLimit ?? 0;
+    const ratio =
+      limit === 0 ? (monthlyCreditUsed > 0 ? Number.POSITIVE_INFINITY : 0) : monthlyCreditUsed / limit;
+    const percent = Math.min(100, Math.max(0, ratio * 100));
+    const tone: ClientApiKeyUsageTone =
+      available !== null && available <= 0
+        ? 'danger'
+        : ratio >= 1 || ratio >= WARNING_RATIO
+          ? 'warning'
+          : 'normal';
 
-  return { used, month, quota, ratio, percent, tone };
+    return {
+      mode,
+      month,
+      used,
+      monthlyCreditUsed,
+      monthlyCreditLimit: limit,
+      prepaidBalance,
+      walletBalance,
+      overdraftLimit,
+      overdraftUsed,
+      available,
+      ratio,
+      percent,
+      tone,
+    };
+  }
+
+  // prepaid
+  const tone: ClientApiKeyUsageTone =
+    available !== null && available <= 0 ? 'danger' : overdraftUsed > 0 ? 'warning' : 'normal';
+
+  return {
+    mode,
+    month,
+    used,
+    monthlyCreditUsed,
+    monthlyCreditLimit,
+    prepaidBalance,
+    walletBalance,
+    overdraftLimit,
+    overdraftUsed,
+    available,
+    ratio: null,
+    percent: null,
+    tone,
+  };
 }

@@ -254,6 +254,19 @@
   font-size: 11px;
 }
 
+.apiKeyBillingMode {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: $radius-full;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
 .apiKeyModels {
   overflow: hidden;
   max-width: 100%;

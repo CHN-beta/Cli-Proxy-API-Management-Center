@@ -9,19 +9,38 @@ export interface QuotaExceededConfig {
   antigravityCredits?: boolean;
 }
 
+/** Billing mode for a client access key. */
+export type ClientApiKeyBillingMode = 'postpaid' | 'prepaid' | 'unlimited';
+
 /**
  * Client access key at `access.api-keys`.
- * `used`, `current-month` and `key-hash` are backend-owned and never written back.
+ * Billing usage fields (`used`, `wallet-balance`, `prepaid-balance`,
+ * `monthly-credit-used`, `available`, `current-month`, `key-hash`) are
+ * backend-owned and never written back.
  */
 export interface ClientApiKeyEntry {
   key: string;
   name?: string;
-  /** Monthly USD quota; `null`/absent means unlimited. */
-  quota?: number | null;
+  /** Billing mode: `postpaid`, `prepaid`, or `unlimited`. */
+  'billing-mode'?: ClientApiKeyBillingMode;
+  /** Monthly credit limit in CNY (postpaid). */
+  'monthly-credit-limit'?: number;
+  /** Overdraft limit in CNY (prepaid). */
+  'overdraft-limit'?: number;
   /** Optional allowlist of model patterns (case-insensitive `*` wildcards). */
   models?: string[];
-  /** Current-month USD spend. */
+  /** Optional denylist of model patterns. */
+  'excluded-models'?: string[];
+  /** Current-month total spend in CNY. */
   used?: number;
+  /** Wallet balance in CNY (negative means currently in overdraft). */
+  'wallet-balance'?: number;
+  /** Prepaid balance in CNY (>= 0). */
+  'prepaid-balance'?: number;
+  /** Current-month credit used in CNY (postpaid). */
+  'monthly-credit-used'?: number;
+  /** Total available balance/credit in CNY; `null`/absent for unlimited. */
+  available?: number | null;
   /** Billing month, e.g. `"2026-10"`. */
   'current-month'?: string;
   /** SHA-256 hex digest of the key. */
@@ -32,8 +51,11 @@ export interface ClientApiKeyEntry {
 export interface ClientApiKeyWriteEntry {
   key: string;
   name?: string;
-  quota?: number;
+  'billing-mode'?: ClientApiKeyBillingMode;
+  'monthly-credit-limit'?: number;
+  'overdraft-limit'?: number;
   models?: string[];
+  'excluded-models'?: string[];
 }
 
 export interface Config {

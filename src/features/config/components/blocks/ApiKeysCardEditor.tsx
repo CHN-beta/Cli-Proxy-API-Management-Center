@@ -14,7 +14,7 @@ import {
 } from '@/utils/clientApiKeys';
 import { copyToClipboard } from '@/utils/clipboard';
 import { generateSecureApiKey } from '@/utils/apiKey';
-import { formatPercent, formatUsd, maskApiKey } from '@/utils/format';
+import { formatCny, formatPercent, maskApiKey } from '@/utils/format';
 import { isValidApiKeyCharset } from '@/utils/validation';
 import { ApiKeyStrengthMeter } from './ApiKeyStrengthMeter';
 import styles from './Blocks.module.scss';
@@ -25,32 +25,85 @@ interface ApiKeysCardEditorProps {
   onChange: (nextValue: ClientApiKeyEntry[]) => void;
 }
 
-/** 单条密钥的当月消费 / 额度状态；不限额时不渲染进度条。 */
-function ApiKeyQuotaStatus({ entry }: { entry: ClientApiKeyEntry }) {
+/** 单条密钥的当前计费模式与只读用量状态。 */
+function ApiKeyBillingStatus({ entry }: { entry: ClientApiKeyEntry }) {
   const { t } = useTranslation();
   const usage = summarizeClientApiKeyUsage(entry);
-  const used = formatUsd(usage.used);
-  const quota = usage.quota === undefined ? undefined : formatUsd(usage.quota);
-  const percent = usage.percent ?? 0;
-  const usageText =
-    quota === undefined
-      ? t('config_management.visual.api_keys.quota.unlimited', { used })
-      : t('config_management.visual.api_keys.quota.usage', { used, quota });
+  const used = formatCny(usage.used);
+  const modeLabel = t(`config_management.visual.api_keys.billing.mode_${usage.mode}`);
+
+  const details: string[] = [];
+  if (usage.mode === 'postpaid') {
+    details.push(t('config_management.visual.api_keys.billing.used', { amount: used }));
+    if (usage.monthlyCreditLimit !== undefined) {
+      details.push(
+        t('config_management.visual.api_keys.billing.credit', {
+          used: formatCny(usage.monthlyCreditUsed),
+          limit: formatCny(usage.monthlyCreditLimit),
+        })
+      );
+    }
+    details.push(
+      t('config_management.visual.api_keys.billing.prepaid', {
+        amount: formatCny(usage.prepaidBalance),
+      })
+    );
+    if (usage.available !== null) {
+      details.push(
+        t('config_management.visual.api_keys.billing.available', {
+          amount: formatCny(usage.available),
+        })
+      );
+    }
+  } else if (usage.mode === 'prepaid') {
+    details.push(
+      t('config_management.visual.api_keys.billing.prepaid', {
+        amount: formatCny(usage.prepaidBalance),
+      })
+    );
+    if (usage.overdraftUsed > 0) {
+      details.push(
+        t('config_management.visual.api_keys.billing.overdraft_used', {
+          amount: formatCny(usage.overdraftUsed),
+        })
+      );
+    }
+    details.push(
+      t('config_management.visual.api_keys.billing.overdraft_limit', {
+        amount: formatCny(usage.overdraftLimit),
+      })
+    );
+    if (usage.available !== null) {
+      details.push(
+        t('config_management.visual.api_keys.billing.available', {
+          amount: formatCny(usage.available),
+        })
+      );
+    }
+    details.push(t('config_management.visual.api_keys.billing.used', { amount: used }));
+  } else {
+    details.push(t('config_management.visual.api_keys.billing.used', { amount: used }));
+  }
+
+  const percent = usage.percent;
 
   return (
     <span className={styles.apiKeyQuota} data-tone={usage.tone}>
       {usage.month && (
         <span
           className={styles.apiKeyQuotaMonth}
-          aria-label={t('config_management.visual.api_keys.quota.month_label', {
+          aria-label={t('config_management.visual.api_keys.billing.month_label', {
             month: usage.month,
           })}
         >
           {usage.month}
         </span>
       )}
-      <span className={styles.apiKeyQuotaText}>{usageText}</span>
-      {quota !== undefined && (
+      <span className={styles.apiKeyBillingMode} data-mode={usage.mode}>
+        {modeLabel}
+      </span>
+      <span className={styles.apiKeyQuotaText}>{details.join(' · ')}</span>
+      {usage.mode === 'postpaid' && percent !== null && (
         <>
           <span className={styles.apiKeyQuotaPercent}>{formatPercent(percent)}</span>
           <span
@@ -59,8 +112,8 @@ function ApiKeyQuotaStatus({ entry }: { entry: ClientApiKeyEntry }) {
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.round(percent)}
-            aria-valuetext={`${formatPercent(percent)} — ${usageText}`}
-            aria-label={t('config_management.visual.api_keys.quota.aria_label')}
+            aria-valuetext={`${formatPercent(percent)} — ${details.join(' · ')}`}
+            aria-label={t('config_management.visual.api_keys.billing.aria_label')}
           >
             <span
               className={styles.apiKeyQuotaFill}
@@ -110,8 +163,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
   const apiKeyInputId = useId();
   const apiKeyHintId = `${apiKeyInputId}-hint`;
   const apiKeyErrorId = `${apiKeyInputId}-error`;
-  const quotaInputId = useId();
-  const quotaHintId = `${quotaInputId}-hint`;
   const modelsInputId = useId();
   const modelsHintId = `${modelsInputId}-hint`;
 
@@ -119,7 +170,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [nameValue, setNameValue] = useState('');
-  const [quotaValue, setQuotaValue] = useState('');
   const [modelsValue, setModelsValue] = useState('');
   const [formError, setFormError] = useState('');
 
@@ -127,7 +177,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
     setEditingIndex(null);
     setInputValue('');
     setNameValue('');
-    setQuotaValue('');
     setModelsValue('');
     setFormError('');
     setModalOpen(true);
@@ -139,7 +188,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
     setEditingIndex(index);
     setInputValue(entry.key);
     setNameValue(entry.name ?? '');
-    setQuotaValue(entry.quota === undefined || entry.quota === null ? '' : String(entry.quota));
     setModelsValue((entry.models ?? []).join('\n'));
     setFormError('');
     setModalOpen(true);
@@ -150,7 +198,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
     setEditingIndex(null);
     setInputValue('');
     setNameValue('');
-    setQuotaValue('');
     setModelsValue('');
     setFormError('');
   };
@@ -170,17 +217,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
       return;
     }
 
-    const trimmedQuota = quotaValue.trim();
-    let quota: number | undefined;
-    if (trimmedQuota) {
-      const parsedQuota = Number(trimmedQuota);
-      if (!Number.isFinite(parsedQuota) || parsedQuota < 0) {
-        setFormError(t('config_management.visual.api_keys.error_quota_invalid'));
-        return;
-      }
-      quota = parsedQuota;
-    }
-
     // 只写可写字段；used / current-month / key-hash 由展示层的专用接口提供。
     // 编辑时以原条目为基准，避免丢弃本表单未呈现的字段（例如 excluded-models）。
     const nextEntry: ClientApiKeyEntry =
@@ -188,8 +224,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
     const trimmedName = nameValue.trim();
     if (trimmedName) nextEntry.name = trimmedName;
     else delete nextEntry.name;
-    if (quota !== undefined) nextEntry.quota = quota;
-    else delete nextEntry.quota;
 
     const models = modelsValue
       .split(/[\n,]+/)
@@ -245,7 +279,7 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
                     <span className={styles.apiKeyModels}>{entry.models.join(', ')}</span>
                   )}
                 </span>
-                <ApiKeyQuotaStatus entry={entry} />
+                <ApiKeyBillingStatus entry={entry} />
               </span>
               <span className={styles.apiKeyActions}>
                 <Button
@@ -343,27 +377,6 @@ export const ApiKeysCardEditor = memo(function ApiKeysCardEditor({
               {formError}
             </div>
           )}
-        </div>
-        <div className="form-group">
-          <label htmlFor={quotaInputId}>
-            {t('config_management.visual.api_keys.quota_label')}
-          </label>
-          <input
-            id={quotaInputId}
-            className="input"
-            type="number"
-            inputMode="decimal"
-            min={0}
-            step="any"
-            placeholder={t('config_management.visual.api_keys.quota_placeholder')}
-            value={quotaValue}
-            onChange={(event) => setQuotaValue(event.target.value)}
-            aria-describedby={quotaHintId}
-            disabled={disabled}
-          />
-          <div id={quotaHintId} className="hint">
-            {t('config_management.visual.api_keys.quota_hint')}
-          </div>
         </div>
         <div className="form-group">
           <label htmlFor={modelsInputId}>

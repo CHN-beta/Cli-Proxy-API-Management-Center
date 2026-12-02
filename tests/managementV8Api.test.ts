@@ -28,7 +28,8 @@ describe('v8 management API contracts', () => {
       {
         key: 'first',
         name: 'self',
-        quota: 5,
+        'billing-mode': 'postpaid',
+        'monthly-credit-limit': 5,
         used: 1.5,
         'current-month': '2026-10',
         'key-hash': 'fixture-hash',
@@ -40,7 +41,8 @@ describe('v8 management API contracts', () => {
       {
         key: 'first',
         name: 'self',
-        quota: 5,
+        'billing-mode': 'postpaid',
+        'monthly-credit-limit': 5,
         used: 1.5,
         'current-month': '2026-10',
         'key-hash': 'fixture-hash',
@@ -50,16 +52,16 @@ describe('v8 management API contracts', () => {
     expect(get).toHaveBeenCalledWith('/config/access/api-keys');
     await apiKeysApi.update(1, 'updated');
     expect(put).toHaveBeenLastCalledWith('/config/access/api-keys', [
-      { key: 'first', name: 'self', quota: 5 },
+      { key: 'first', name: 'self', 'billing-mode': 'postpaid', 'monthly-credit-limit': 5 },
       { key: 'updated' },
     ]);
     get.mockResolvedValue([
       { key: 'first', used: 1.5, 'key-hash': 'fixture-hash' },
-      { key: 'second', quota: 10 },
+      { key: 'second', 'billing-mode': 'prepaid', 'overdraft-limit': 10 },
     ]);
     await apiKeysApi.delete(0);
     expect(put).toHaveBeenLastCalledWith('/config/access/api-keys', [
-      { key: 'second', quota: 10 },
+      { key: 'second', 'billing-mode': 'prepaid', 'overdraft-limit': 10 },
     ]);
     await expect(apiKeysApi.update(-1, 'bad')).rejects.toBeInstanceOf(RangeError);
     expect(put).toHaveBeenCalledTimes(2);

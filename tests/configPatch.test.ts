@@ -37,11 +37,11 @@ describe('buildConfigPatch', () => {
 
   test('editing client keys replaces only the key list, not the access section', () => {
     const before =
-      'access: {api-keys: [{key: fixture-old, name: old, quota: 5}], future-setting: keep}\n';
+      'access: {api-keys: [{key: fixture-old, name: old, billing-mode: postpaid, monthly-credit-limit: 5}], future-setting: keep}\n';
     const visual = runVisualConfig(before, [
       {
         apiKeys: [
-          { key: 'fixture-new', name: 'self', quota: 20 },
+          { key: 'fixture-new', name: 'self', 'billing-mode': 'postpaid', 'monthly-credit-limit': 20 },
           { key: 'fixture-second' },
         ],
       },
@@ -49,7 +49,15 @@ describe('buildConfigPatch', () => {
     expect(buildConfigPatch(before, visual.applyVisualChangesToYaml(before))).toEqual({
       patch: {
         access: {
-          'api-keys': [{ key: 'fixture-new', name: 'self', quota: 20 }, { key: 'fixture-second' }],
+          'api-keys': [
+            {
+              key: 'fixture-new',
+              name: 'self',
+              'billing-mode': 'postpaid',
+              'monthly-credit-limit': 20,
+            },
+            { key: 'fixture-second' },
+          ],
         },
       },
       deletions: [],

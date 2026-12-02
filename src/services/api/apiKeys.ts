@@ -18,7 +18,7 @@ export const apiKeysApi = {
     return normalizeClientApiKeys(data);
   },
 
-  /** PUT accepts only key/name/quota; usage fields belong to the backend. */
+  /** PUT accepts only writable config fields; billing usage fields belong to the backend. */
   replace: (keys: ClientApiKeyEntry[]) => apiClient.put(PATH, clientApiKeyWritePayload(keys)),
 
   async update(index: number, value: string) {
