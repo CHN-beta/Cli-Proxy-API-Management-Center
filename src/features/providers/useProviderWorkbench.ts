@@ -876,6 +876,7 @@ export function useProviderWorkbench(): UseProviderWorkbenchResult {
 
   const toggleDisabled = useCallback(
     async (resource: ProviderResource, disabled: boolean) => {
+      const assertConnection = guardConfigConnection();
       setMutating(true);
       try {
         const brand = resource.brand;
@@ -898,7 +899,9 @@ export function useProviderWorkbench(): UseProviderWorkbenchResult {
             refetch
           );
         }
+        assertConnection();
         await refetch();
+        assertConnection();
       } finally {
         setMutating(false);
       }

@@ -348,11 +348,13 @@ export const supportsEndpointOnlyKey = (family?: ProviderFamily) =>
 export const normalizeProviderGroups = (groups: unknown, family?: ProviderFamily) => {
   if (!Array.isArray(groups)) return [];
   return groups.flatMap<ProviderKeyConfig | OpenAIProviderConfig>((group, groupIndex) => {
-    if (!isRecord(group) || !Array.isArray(group.keys)) return [];
+    if (!isRecord(group)) return [];
     if (family === 'openai-compatibility') {
+      if (group.keys !== undefined && group.keys !== null && !Array.isArray(group.keys)) return [];
       const config = normalizeOpenAIProvider(group, groupIndex);
       return config ? [{ ...config, source: { groupIndex, group, groups } }] : [];
     }
+    if (!Array.isArray(group.keys)) return [];
     return group.keys.flatMap((key, keyIndex) => {
       if (!isRecord(key)) return [];
       const effective = { ...group };

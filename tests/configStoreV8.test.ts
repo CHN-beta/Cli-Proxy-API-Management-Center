@@ -41,4 +41,26 @@ describe('v8 configuration cache', () => {
     expect(mock).toHaveBeenCalledTimes(2);
     expect(useConfigStore.getState().config).toEqual(current);
   });
+
+  test('fetchConfig(true) bypasses stale in-flight request and applies the forced refresh result', async () => {
+    let resolveOld!: (value: Config) => void;
+    const oldRequest = new Promise<Config>((resolve) => {
+      resolveOld = resolve;
+    });
+    const stale: Config = { raw: { 'api-keys': { 'openai-compatibility': [{ name: 'a', disabled: false }] } } };
+    const fresh: Config = { raw: { 'api-keys': { 'openai-compatibility': [{ name: 'a', disabled: true }] } } };
+    const mock = spyOn(configApi, 'getConfig')
+      .mockReturnValueOnce(oldRequest)
+      .mockResolvedValueOnce(fresh);
+
+    const oldPromise = useConfigStore.getState().fetchConfig(false);
+    const forced = await useConfigStore.getState().fetchConfig(true);
+    expect(forced).toEqual(fresh);
+    expect(useConfigStore.getState().config).toEqual(fresh);
+
+    resolveOld(stale);
+    await oldPromise;
+    expect(mock).toHaveBeenCalledTimes(2);
+    expect(useConfigStore.getState().config).toEqual(fresh);
+  });
 });

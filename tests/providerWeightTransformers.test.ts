@@ -8,11 +8,15 @@ import {
 } from '../src/services/api/transformers';
 
 const originalGet = apiClient.get;
+const originalGetRaw = apiClient.getRaw;
 const originalPut = apiClient.put;
+const originalCaptureConnection = apiClient.captureConnection;
 
 afterEach(() => {
   apiClient.get = originalGet;
+  apiClient.getRaw = originalGetRaw;
   apiClient.put = originalPut;
+  apiClient.captureConnection = originalCaptureConnection;
 });
 
 describe('provider credential weight normalization', () => {
@@ -67,7 +71,7 @@ describe('provider credential weight normalization', () => {
 
   test('writes and clears nested OpenAI-compatible key weights', async () => {
     let written: unknown;
-    apiClient.get = (async () => ({
+    const payload = {
       'api-keys': {
         'openai-compatibility': [
           {
@@ -80,7 +84,10 @@ describe('provider credential weight normalization', () => {
           },
         ],
       },
-    })) as typeof apiClient.get;
+    };
+    apiClient.captureConnection = () => apiClient;
+    apiClient.get = (async () => payload) as typeof apiClient.get;
+    apiClient.getRaw = (async () => ({ data: payload, headers: { etag: '"v1"' } })) as typeof apiClient.getRaw;
     apiClient.put = (async (_url: string, data?: unknown) => {
       written = data;
       return undefined;

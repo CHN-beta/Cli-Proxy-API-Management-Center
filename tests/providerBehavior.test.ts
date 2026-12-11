@@ -10,14 +10,23 @@ import type { OpenAIProviderConfig, ProviderKeyConfig } from '@/types';
 import type { ProviderBrand } from '@/features/providers/types';
 
 const originalGet = apiClient.get;
+const originalGetRaw = apiClient.getRaw;
 const originalPut = apiClient.put;
+const originalCaptureConnection = apiClient.captureConnection;
 afterEach(() => {
   apiClient.get = originalGet;
+  apiClient.getRaw = originalGetRaw;
   apiClient.put = originalPut;
+  apiClient.captureConnection = originalCaptureConnection;
 });
 function backend(family: ProviderFamily, initial: Record<string, unknown>[] = []) {
   let groups = structuredClone(initial);
+  apiClient.captureConnection = () => apiClient;
   apiClient.get = (async () => ({ 'api-keys': { [family]: groups } })) as typeof apiClient.get;
+  apiClient.getRaw = (async () => ({
+    data: { 'api-keys': { [family]: groups } },
+    headers: { etag: '"v1"' },
+  })) as typeof apiClient.getRaw;
   apiClient.put = (async (url: string, data: Record<string, unknown>[]) => {
     expect(url).toBe(`/config/api-keys/${family}`);
     groups = structuredClone(data);

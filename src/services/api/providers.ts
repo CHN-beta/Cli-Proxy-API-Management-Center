@@ -272,8 +272,11 @@ export const readProviderGroups = (
   if (!isRecord(raw['api-keys'])) throw conflict();
   const groups = raw['api-keys'][family];
   if (groups === undefined) return [];
-  if (!Array.isArray(groups) || !groups.every((g) => isRecord(g) && Array.isArray(g.keys)))
-    throw conflict();
+  const isValidGroup = (g: unknown): g is Record<string, unknown> =>
+    isRecord(g) &&
+    (Array.isArray(g.keys) ||
+      (family === 'openai-compatibility' && (g.keys === undefined || g.keys === null)));
+  if (!Array.isArray(groups) || !groups.every(isValidGroup)) throw conflict();
   return groups;
 };
 const guardProviderConnection = () => {
@@ -320,7 +323,7 @@ const putGroups = (
     `/config/api-keys/${family}`,
     groups.map((group) => ({
       ...cleanModelTestFields(family === 'openai-compatibility' ? removeTestModel(group) : group),
-      keys: (group.keys as unknown[]).map((key) =>
+      keys: (Array.isArray(group.keys) ? group.keys : []).map((key) =>
         isRecord(key) ? cleanModelTestFields(key) : key
       ),
     })),
@@ -372,9 +375,14 @@ export const applyProviderChanges = (
   const next = { ...raw };
   for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (equal(before[field], after[field])) continue;
-    // The row form displays an omitted WebSocket flag as off. Do not materialize
+    // The row form displays an omitted WebSocket or disabled flag as off. Do not materialize
     // that default when editing another field (preserve missing/null on disk).
-    if (field === 'websockets' && before[field] === undefined && after[field] === false) continue;
+    if (
+      (field === 'websockets' || field === 'disabled') &&
+      before[field] === undefined &&
+      after[field] === false
+    )
+      continue;
     if (after[field] !== undefined) {
       const fieldRaw = raw[field] ?? inherited?.[field];
       if (isRecord(fieldRaw) && isRecord(before[field]) && isRecord(after[field])) {
@@ -595,8 +603,8 @@ const findOpenAISource = (groups: Record<string, unknown>[], source?: ProviderSo
 
 // All group editor operations replace a family list, never an array index path. Bind the
 // write to the exact config bytes just read so even a change after snapshot matching is safe.
-const mutateNativeGroups = async (
-  family: NativeProviderFamily,
+const mutateGroups = async (
+  family: ProviderFamily,
   change: (groups: Record<string, unknown>[]) => Record<string, unknown>[]
 ) => {
   const assertConnection = guardProviderConnection();
@@ -612,6 +620,10 @@ const mutateNativeGroups = async (
   assertConnection();
   return groups;
 };
+const mutateNativeGroups = (
+  family: NativeProviderFamily,
+  change: (groups: Record<string, unknown>[]) => Record<string, unknown>[]
+) => mutateGroups(family, change);
 
 const nativeGroupIndex = (groups: Record<string, unknown>[], source: ProviderSource) => {
   if (source.keyIndex !== undefined) throw conflict();
@@ -843,64 +855,70 @@ export const providersApi = {
     ) as OpenAIProviderConfig[];
   },
   async createOpenAIProvider(config: OpenAIProviderConfig) {
-    const groups = await getGroups('openai-compatibility');
-    await putGroups('openai-compatibility', [...groups, serializeOpenAIGroup(config)]);
+    await mutateGroups('openai-compatibility', (groups) => [
+      ...groups,
+      serializeOpenAIGroup(config),
+    ]);
   },
   async updateOpenAIProvider(_name: string, _index: number, config: OpenAIProviderConfig) {
-    const groups = await getGroups('openai-compatibility');
-    const index = findOpenAISource(groups, config.source);
-    const original = (
-      normalizeProviderGroups([groups[index]], 'openai-compatibility') as OpenAIProviderConfig[]
-    )[0];
-    const before = serializeOpenAIGroup(original);
-    const after = serializeOpenAIGroup(config);
-    const next = applyProviderChanges(groups[index], before, after);
-    applyPolicyIntent(next, groups[index], config, after);
-    preserveModelMetadata(
-      next,
-      groups[index].models,
-      before.models,
-      after.models,
-      original.models,
-      config.models,
-      (models) => serializeModelAliases(models, true)
-    );
-    if (!equal(before.keys, after.keys)) {
-      const rawKeys = groups[index].keys as Record<string, unknown>[];
-      const used = new Set<number>();
-      next.keys = config.apiKeyEntries.map((entry) => {
-        // Existing form entries retain their source index; its absence means a new credential.
-        // API keys alone are not identities: the same key can use different proxies.
-        const keyIndex = entry.sourceIndex;
-        if (keyIndex === undefined) return serializeApiKeyEntry(entry);
-        if (used.has(keyIndex) || !isRecord(rawKeys[keyIndex])) throw conflict();
-        used.add(keyIndex);
-        const old = normalizeApiKeyEntry(rawKeys[keyIndex]);
-        if (!old) throw conflict();
-        const key = applyProviderChanges(
-          rawKeys[keyIndex],
-          serializeApiKeyEntry(old),
-          serializeApiKeyEntry(entry)
-        );
-        delete key['auth-index'];
-        return key;
-      });
-    }
-    groups[index] = next;
-    await putGroups('openai-compatibility', groups);
+    await mutateGroups('openai-compatibility', (groups) => {
+      const index = findOpenAISource(groups, config.source);
+      const original = (
+        normalizeProviderGroups([groups[index]], 'openai-compatibility') as OpenAIProviderConfig[]
+      )[0];
+      const before = serializeOpenAIGroup(original);
+      const after = serializeOpenAIGroup(config);
+      const next = applyProviderChanges(groups[index], before, after);
+      applyPolicyIntent(next, groups[index], config, after);
+      preserveModelMetadata(
+        next,
+        groups[index].models,
+        before.models,
+        after.models,
+        original.models,
+        config.models,
+        (models) => serializeModelAliases(models, true)
+      );
+      if (!equal(before.keys, after.keys)) {
+        const rawKeys = Array.isArray(groups[index].keys)
+          ? (groups[index].keys as Record<string, unknown>[])
+          : [];
+        const used = new Set<number>();
+        next.keys = config.apiKeyEntries.map((entry) => {
+          // Existing form entries retain their source index; its absence means a new credential.
+          // API keys alone are not identities: the same key can use different proxies.
+          const keyIndex = entry.sourceIndex;
+          if (keyIndex === undefined) return serializeApiKeyEntry(entry);
+          if (used.has(keyIndex) || !isRecord(rawKeys[keyIndex])) throw conflict();
+          used.add(keyIndex);
+          const old = normalizeApiKeyEntry(rawKeys[keyIndex]);
+          if (!old) throw conflict();
+          const key = applyProviderChanges(
+            rawKeys[keyIndex],
+            serializeApiKeyEntry(old),
+            serializeApiKeyEntry(entry)
+          );
+          delete key['auth-index'];
+          return key;
+        });
+      }
+      const nextGroups = [...groups];
+      nextGroups[index] = next;
+      return nextGroups;
+    });
   },
   async updateOpenAIProviderDisabled(_index: number, disabled: boolean, source?: ProviderSource) {
-    const groups = await getGroups('openai-compatibility');
-    const index = findOpenAISource(groups, source);
-    groups[index] = { ...groups[index], disabled };
-    await putGroups('openai-compatibility', groups);
+    await mutateGroups('openai-compatibility', (groups) => {
+      const index = findOpenAISource(groups, source);
+      const nextGroups = [...groups];
+      nextGroups[index] = { ...groups[index], disabled };
+      return nextGroups;
+    });
   },
   async deleteOpenAIProvider(_index: number, source?: ProviderSource) {
-    const groups = await getGroups('openai-compatibility');
-    const index = findOpenAISource(groups, source);
-    await putGroups(
-      'openai-compatibility',
-      groups.filter((_, i) => i !== index)
-    );
+    await mutateGroups('openai-compatibility', (groups) => {
+      const index = findOpenAISource(groups, source);
+      return groups.filter((_, i) => i !== index);
+    });
   },
 };

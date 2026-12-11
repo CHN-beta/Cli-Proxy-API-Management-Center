@@ -6,25 +6,41 @@ import type { ProviderKeyConfig, OpenAIProviderConfig } from '../src/types';
 import { useAuthStore } from '../src/stores/useAuthStore';
 
 const originalGet = apiClient.get;
+const originalGetRaw = apiClient.getRaw;
 const originalPut = apiClient.put;
+const originalCaptureConnection = apiClient.captureConnection;
 afterEach(() => {
   apiClient.get = originalGet;
+  apiClient.getRaw = originalGetRaw;
   apiClient.put = originalPut;
+  apiClient.captureConnection = originalCaptureConnection;
 });
 
 function backend(family: ProviderFamily, groups: Record<string, unknown>[] = []) {
   let state = structuredClone(groups);
+  let version = 1;
   const writes: unknown[] = [];
+  const headers: (Record<string, string> | undefined)[] = [];
+  apiClient.captureConnection = () => apiClient;
   apiClient.get = (async (url: string) => {
     expect(url).toBe('/config');
     return { 'api-keys': { [family]: structuredClone(state) } };
   }) as typeof apiClient.get;
-  apiClient.put = (async (url: string, data: unknown) => {
+  apiClient.getRaw = (async (url: string) => {
+    expect(url).toBe('/config');
+    return {
+      data: { 'api-keys': { [family]: structuredClone(state) } },
+      headers: { etag: `"v${version}"` },
+    };
+  }) as typeof apiClient.getRaw;
+  apiClient.put = (async (url: string, data: unknown, options?: { headers?: Record<string, string> }) => {
     expect(url).toBe(`/config/api-keys/${family}`);
     writes.push(data);
+    headers.push(options?.headers);
+    version += 1;
     state = structuredClone(data as Record<string, unknown>[]);
   }) as typeof apiClient.put;
-  return { groups: () => state, writes };
+  return { groups: () => state, writes, headers };
 }
 const rows = (groups: unknown) => normalizeProviderGroups(groups) as ProviderKeyConfig[];
 
@@ -466,3 +482,79 @@ test('OpenAI group headers retain auth-index while edited credentials drop respo
     keys: [{ 'api-key': 'fixture', custom: 'keep', weight: 2 }],
   });
 });
+
+test('OpenAI keyless endpoints (missing, null, empty keys) normalize, toggle, and write with If-Match', async () => {
+  const initial = [
+    { name: 'missing-keys', 'base-url': 'https://missing.invalid' },
+    { name: 'null-keys', 'base-url': 'https://null.invalid', keys: null },
+    { name: 'empty-keys', 'base-url': 'https://empty.invalid', keys: [] },
+    { name: 'with-key', 'base-url': 'https://keyed.invalid', keys: [{ 'api-key': 'k1' }] },
+  ];
+  const b = backend('openai-compatibility', initial);
+  const providers = await providersApi.getOpenAIProviders();
+  expect(providers.map((p) => p.name)).toEqual([
+    'missing-keys',
+    'null-keys',
+    'empty-keys',
+    'with-key',
+  ]);
+  expect(providers[0].apiKeyEntries).toEqual([]);
+  expect(providers[1].apiKeyEntries).toEqual([]);
+
+  await providersApi.updateOpenAIProviderDisabled(0, true, providers[0].source);
+  expect(b.headers[0]).toEqual({ 'If-Match': '"v1"' });
+  expect(b.groups()[0]).toEqual({
+    name: 'missing-keys',
+    'base-url': 'https://missing.invalid',
+    disabled: true,
+    keys: [],
+  });
+  expect(b.groups()[1]).toEqual({
+    name: 'null-keys',
+    'base-url': 'https://null.invalid',
+    keys: [],
+  });
+  expect(b.groups()[3]).toEqual(initial[3]);
+});
+
+test('OpenAI write operations require ETag and send If-Match', async () => {
+  const b = backend('openai-compatibility', [
+    { name: 'compat', 'base-url': 'https://example.invalid', keys: [] },
+  ]);
+  await providersApi.createOpenAIProvider({
+    name: 'second',
+    baseUrl: 'https://second.invalid',
+    apiKeyEntries: [],
+  });
+  expect(b.headers[0]).toEqual({ 'If-Match': '"v1"' });
+
+  const list = await providersApi.getOpenAIProviders();
+  await providersApi.deleteOpenAIProvider(1, list[1].source);
+  expect(b.headers[1]).toEqual({ 'If-Match': '"v2"' });
+
+  apiClient.getRaw = (async () => ({ data: {}, headers: {} })) as typeof apiClient.getRaw;
+  await expect(
+    providersApi.updateOpenAIProviderDisabled(0, true, list[0].source)
+  ).rejects.toThrow();
+});
+
+test.each([undefined, null, false])(
+  'OpenAI unrelated edit keeps original disabled flag %s without materializing false',
+  async (disabled) => {
+    const group = {
+      name: 'compat',
+      'base-url': 'https://example.invalid',
+      priority: 1,
+      keys: [{ 'api-key': 'fixture' }],
+      ...(disabled === undefined ? {} : { disabled }),
+    };
+    const b = backend('openai-compatibility', [group]);
+    const current = (await providersApi.getOpenAIProviders())[0];
+    await providersApi.updateOpenAIProvider(current.name, 0, {
+      ...current,
+      priority: 5,
+      disabled: false,
+    });
+    expect(b.groups()[0]).toEqual({ ...group, priority: 5 });
+  }
+);

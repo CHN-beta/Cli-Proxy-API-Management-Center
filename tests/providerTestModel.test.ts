@@ -5,17 +5,26 @@ import { normalizeProviderGroups } from '../src/services/api/transformers';
 import type { ProviderKeyConfig } from '../src/types';
 
 const originalGet = apiClient.get;
+const originalGetRaw = apiClient.getRaw;
 const originalPut = apiClient.put;
+const originalCaptureConnection = apiClient.captureConnection;
 afterEach(() => {
   apiClient.get = originalGet;
+  apiClient.getRaw = originalGetRaw;
   apiClient.put = originalPut;
+  apiClient.captureConnection = originalCaptureConnection;
 });
 
 function backend(groups: Record<string, unknown>[] = [], family = 'openai-compatibility') {
   let state = structuredClone(groups);
+  apiClient.captureConnection = () => apiClient;
   apiClient.get = (async () => ({
     'api-keys': { [family]: structuredClone(state) },
   })) as typeof apiClient.get;
+  apiClient.getRaw = (async () => ({
+    data: { 'api-keys': { [family]: structuredClone(state) } },
+    headers: { etag: '"v1"' },
+  })) as typeof apiClient.getRaw;
   apiClient.put = (async (url: string, data: unknown) => {
     expect(url).toBe(`/config/api-keys/${family}`);
     state = structuredClone(data as Record<string, unknown>[]);

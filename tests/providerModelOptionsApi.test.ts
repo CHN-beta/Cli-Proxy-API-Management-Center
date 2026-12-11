@@ -6,14 +6,23 @@ import { serializeModelOptions } from '@/services/api/providerModels';
 import type { OpenAIProviderConfig, ProviderKeyConfig } from '@/types';
 
 const originalGet = apiClient.get;
+const originalGetRaw = apiClient.getRaw;
 const originalPut = apiClient.put;
+const originalCaptureConnection = apiClient.captureConnection;
 afterEach(() => {
   apiClient.get = originalGet;
+  apiClient.getRaw = originalGetRaw;
   apiClient.put = originalPut;
+  apiClient.captureConnection = originalCaptureConnection;
 });
 function backend(family: ProviderFamily, group: Record<string, unknown>) {
   let stored = structuredClone(group);
+  apiClient.captureConnection = () => apiClient;
   apiClient.get = (async () => ({ 'api-keys': { [family]: [stored] } })) as typeof apiClient.get;
+  apiClient.getRaw = (async () => ({
+    data: { 'api-keys': { [family]: [stored] } },
+    headers: { etag: '"v1"' },
+  })) as typeof apiClient.getRaw;
   apiClient.put = (async (_path: string, value: Record<string, unknown>[]) => {
     stored = structuredClone(value[0]);
   }) as typeof apiClient.put;
