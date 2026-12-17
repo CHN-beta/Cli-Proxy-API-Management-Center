@@ -78,8 +78,8 @@ export function useModelDiscovery(args: UseModelDiscoveryArgs): UseModelDiscover
         : apiKey?.trim() || fallbackApiKey?.trim();
       const checkConnection = guardConfigConnection();
       const transport = await resolveProbeTransport(
-        openai ? firstEntry?.proxyUrl : proxyUrl,
-        openai ? firstEntry?.savedProxyUrl : savedProxyUrl,
+        openai ? firstEntry?.proxyUrl?.trim() || proxyUrl : proxyUrl,
+        openai ? firstEntry?.savedProxyUrl?.trim() || savedProxyUrl : savedProxyUrl,
         firstEntry?.authIndex?.trim() || authIndex,
         !key ||
           key.includes('$TOKEN$') ||

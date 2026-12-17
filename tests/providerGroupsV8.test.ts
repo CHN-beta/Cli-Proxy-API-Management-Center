@@ -538,6 +538,35 @@ test('OpenAI write operations require ETag and send If-Match', async () => {
   ).rejects.toThrow();
 });
 
+test('OpenAI group-level proxy-url normalizes, survives disabled toggle, and updates', async () => {
+  const group = {
+    name: 'deepseek',
+    'base-url': 'https://api.deepseek.com',
+    'proxy-url': 'direct',
+    keys: [{ 'api-key': 'sk-deepseek-1' }],
+  };
+  const b = backend('openai-compatibility', [group]);
+  const providers = await providersApi.getOpenAIProviders();
+  expect(providers[0].proxyUrl).toBe('direct');
+
+  await providersApi.updateOpenAIProviderDisabled(0, true, providers[0].source);
+  expect(b.groups()[0]).toEqual({
+    ...group,
+    disabled: true,
+  });
+
+  const refreshed = (await providersApi.getOpenAIProviders())[0];
+  await providersApi.updateOpenAIProvider(refreshed.name, 0, {
+    ...refreshed,
+    proxyUrl: 'http://127.0.0.1:8080',
+  });
+  expect(b.groups()[0]).toEqual({
+    ...group,
+    disabled: true,
+    'proxy-url': 'http://127.0.0.1:8080',
+  });
+});
+
 test.each([undefined, null, false])(
   'OpenAI unrelated edit keeps original disabled flag %s without materializing false',
   async (disabled) => {

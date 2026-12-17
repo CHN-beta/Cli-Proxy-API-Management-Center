@@ -124,6 +124,7 @@ export interface OpenAIProviderConfig extends ProviderRuntimePolicy, ProviderBeh
   name: string;
   prefix?: string;
   baseUrl: string;
+  proxyUrl?: string;
   apiKeyEntries: ApiKeyEntry[];
   disabled?: boolean;
   headers?: Record<string, string>;

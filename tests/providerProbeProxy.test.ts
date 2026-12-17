@@ -124,6 +124,7 @@ describe('provider probe proxy forwarding', () => {
       requestSpy = spyOn(apiCallApi, 'request').mockResolvedValue(success);
       const probe = {
         ...args,
+        proxyUrl: '',
         brand: 'openaiCompatibility' as const,
         apiKeyEntries: [
           { apiKey: '', authIndex: 'fixture-index', proxyUrl: '', savedProxyUrl: 'direct' },
@@ -145,6 +146,7 @@ describe('provider probe proxy forwarding', () => {
       useConnectivityTest(
         {
           ...args,
+          proxyUrl: '',
           brand: 'openaiCompatibility',
           apiKeyEntries: [' http://one.example:8080 ', 'direct', ''].map((proxyUrl) => ({
             apiKey: 'fixture-key',
@@ -176,6 +178,26 @@ describe('provider probe proxy forwarding', () => {
       expect(requestSpy.mock.calls[0][0].proxy_url).toBe('direct');
     }
   );
+
+  test('OpenAI connectivity and discovery inherit group proxy when key proxy is blank', async () => {
+    requestSpy = spyOn(apiCallApi, 'request').mockResolvedValue(success);
+    const probe: UseConnectivityTestArgs = {
+      ...args,
+      brand: 'openaiCompatibility',
+      proxyUrl: ' direct ',
+      apiKeyEntries: [
+        { apiKey: 'fixture-key', proxyUrl: '' },
+        { apiKey: 'fixture-key-2', proxyUrl: 'http://override.example:8080' },
+      ],
+    };
+    await captureHook(() => useConnectivityTest(probe, messages)).runOpenAIAllKeys();
+    await captureHook(() => useModelDiscovery(probe)).fetch();
+    expect(requestSpy.mock.calls.map(([request]) => request.proxy_url)).toEqual([
+      'direct',
+      'http://override.example:8080',
+      'direct',
+    ]);
+  });
 
   test('OpenAI unauthenticated discovery retry keeps the selected key proxy', async () => {
     const requests: ApiCallRequest[] = [];

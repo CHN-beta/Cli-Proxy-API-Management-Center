@@ -310,6 +310,8 @@ const normalizeOpenAIProvider = (
   if (disabled !== undefined) result.disabled = disabled;
   const disableCooling = normalizeBoolean(provider['disable-cooling']);
   if (disableCooling !== undefined) result.disableCooling = disableCooling;
+  const proxyUrl = provider['proxy-url'];
+  if (typeof proxyUrl === 'string' && proxyUrl.trim()) result.proxyUrl = proxyUrl.trim();
   const prefix = normalizePrefix(provider.prefix);
   if (prefix) result.prefix = prefix;
   if (headers) result.headers = headers;

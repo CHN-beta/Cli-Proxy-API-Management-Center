@@ -284,7 +284,7 @@ export function useConnectivityTest(
         const result = await requestProbe(
           {
             authIndex: resolvedAuthIndex,
-            proxy_url: entry?.proxyUrl,
+            proxy_url: entry?.proxyUrl?.trim() || proxyUrl,
             method: 'POST',
             url: endpoint,
             header: headerObj,
@@ -297,7 +297,7 @@ export function useConnectivityTest(
                 : { max_tokens: 5 }),
             }),
           },
-          entry?.savedProxyUrl
+          entry?.savedProxyUrl?.trim() || savedProxyUrl
         );
         if (result.statusCode < 200 || result.statusCode >= 300) {
           throw new Error(getApiCallErrorMessage(result));
@@ -322,6 +322,8 @@ export function useConnectivityTest(
       formHeaders,
       messages,
       models,
+      proxyUrl,
+      savedProxyUrl,
       testModel,
       updateOpenaiStatus,
     ]
